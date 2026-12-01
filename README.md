@@ -104,7 +104,7 @@ its own script checkout (`ref:` in `review-reusable.yml`). After a script
 change lands on main, update the self-pin in a follow-up PR to that landed
 script commit. Once the follow-up lands, pin its landed main SHA in callers.
 For this release the caller pin is `d0e3c66f4724b5fb5a6e6133aae43c8adaedf277`;
-the script self-pin is `096c60ebb5cf0c663b71bf6725bceabcc19de3f1`.
+the script self-pin is `18883de22ed8e92e7f5679e5843566fa1bb74763`.
 
 ## Files
 
