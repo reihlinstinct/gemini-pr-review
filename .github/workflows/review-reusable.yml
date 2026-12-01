@@ -40,7 +40,7 @@ jobs:
           repository: reihlinstinct/gemini-pr-review
           # Self-pin: updated by a follow-up commit after every script change
           # (see README.md "Pinning").
-          ref: 096c60ebb5cf0c663b71bf6725bceabcc19de3f1
+          ref: 18883de22ed8e92e7f5679e5843566fa1bb74763
           path: .gemini-action
           persist-credentials: false
       - name: Review the pull request with Gemini
