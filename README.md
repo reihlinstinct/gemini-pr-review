@@ -49,7 +49,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: reihlinstinct/gemini-pr-review/.github/workflows/review-reusable.yml@d0e3c66f4724b5fb5a6e6133aae43c8adaedf277 # v1
+    uses: reihlinstinct/gemini-pr-review/.github/workflows/review-reusable.yml@a8f8085931011f0612a853d69a7d7ee8b137ed63 # v1
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 ```
@@ -103,7 +103,7 @@ not the earlier commit that changed the script. The reusable workflow pins
 its own script checkout (`ref:` in `review-reusable.yml`). After a script
 change lands on main, update the self-pin in a follow-up PR to that landed
 script commit. Once the follow-up lands, pin its landed main SHA in callers.
-For this release the caller pin is `d0e3c66f4724b5fb5a6e6133aae43c8adaedf277`;
+For this release the caller pin is `a8f8085931011f0612a853d69a7d7ee8b137ed63`;
 the script self-pin is `18883de22ed8e92e7f5679e5843566fa1bb74763`.
 
 ## Files
