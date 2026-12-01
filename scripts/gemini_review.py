@@ -22,7 +22,10 @@ Environment:
     PR_NUMBER       pull request number.
     HEAD_SHA        head SHA of the pull request.
     MODEL           Gemini model (default gemini-2.5-flash).
-    MAX_DIFF_CHARS  diff cap in characters (default 12000).
+    MAX_DIFF_CHARS  diff cap in characters (default 150000; the model context
+                    is ~1M tokens, so this is a cost guard, not a limit).
+    MAX_OUTPUT_TOKENS  review length cap (default 8192).
+    THINKING_BUDGET    thinking tokens (default 2048).
 """
 
 from __future__ import annotations
@@ -37,24 +40,37 @@ GITHUB_API = "https://api.github.com"
 GEMINI_API = "https://generativelanguage.googleapis.com/v1beta/models"
 
 MODEL = os.environ.get("MODEL", "gemini-2.5-flash")
-MAX_DIFF_CHARS = int(os.environ.get("MAX_DIFF_CHARS", "12000"))
+MAX_DIFF_CHARS = int(os.environ.get("MAX_DIFF_CHARS", "150000"))
+MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "8192"))
+THINKING_BUDGET = int(os.environ.get("THINKING_BUDGET", "2048"))
+LOW_VALUE = (
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock",
+    "Cargo.lock", "gradle.lockfile", "Pipfile.lock", ".min.js", ".min.css",
+    ".map", ".svg", ".png", ".jpg", ".pdf",
+)
 MARKER = "gemini-action-review"
 
 SYSTEM_PROMPT = (
     "You are Gemini reviewing a GitHub pull request as a careful teammate. "
-    "Review only the diff you are given. Report real findings on the changed "
-    "lines: bugs, security issues, leaked secrets or personal data, broken "
-    "tests. Be professional and short: findings first, one line each, naming "
-    "the file and line where you can. If the diff looks fine, say so in one "
-    "or two sentences and add at most one optional suggestion. Never request "
-    "work outside the diff. Your review is advisory: it never approves and "
-    "never blocks."
+    "Review the diff you are given, using the PR description and file list "
+    "as context for intent. Look for real defects: logic bugs, missed edge "
+    "cases, security issues, leaked secrets or personal data, broken or "
+    "missing tests, and mismatches between the description and the code. "
+    "Format: one finding per line as '[high|medium|low] file:line - problem "
+    "and suggested fix'. Only report issues you can point to in the diff; do "
+    "not invent problems. If nothing is wrong, say so in one or two "
+    "sentences. End with a one-line coverage statement naming what you "
+    "reviewed and anything you could not see. Your review is advisory: it "
+    "never approves and never blocks."
 )
 
 USER_PROMPT = (
     "Repository: {repo}\nPull request #{number}: {title}\n\n"
+    "Description:\n{body}\n\n"
+    "Changed files ({nfiles}):\n{files}\n\n"
+    "{omitted}"
     "Diff (unified format{truncated}):\n\n{diff}\n\n"
-    "Write the review now. Findings first, then one closing line."
+    "Write the review now. Findings first, then the coverage line."
 )
 
 
@@ -116,6 +132,60 @@ def fetch_diff_capped(repo, base_sha, head_sha, token, max_chars=MAX_DIFF_CHARS)
     return cut, True
 
 
+def split_diff(diff):
+    """Split a unified diff into (path, chunk) per file, in order."""
+    out, cur, path = [], [], None
+    for line in diff.splitlines(keepends=True):
+        if line.startswith("diff --git "):
+            if cur:
+                out.append((path, "".join(cur)))
+            cur = [line]
+            path = line.rsplit(" b/", 1)[-1].strip()
+        else:
+            cur.append(line)
+    if cur:
+        out.append((path, "".join(cur)))
+    return out
+
+
+def _rank(path):
+    p = path or ""
+    if p.endswith(LOW_VALUE):
+        return 3
+    if "/test" in p or p.startswith("test") or "_test." in p:
+        return 1
+    if p.endswith((".md", ".txt", ".html", ".json")):
+        return 2
+    return 0
+
+
+def select_files(diff, max_chars):
+    """Pick whole files by priority (source, tests, docs, generated) until
+    the cap. Returns (text, files, omitted_paths). Never cuts mid-file
+    unless a single file alone exceeds the cap."""
+    chunks = split_diff(diff)
+    order = sorted(range(len(chunks)), key=lambda i: (_rank(chunks[i][0]), i))
+    used, keep, omitted = 0, set(), []
+    for i in order:
+        path, chunk = chunks[i]
+        if _rank(path) == 3:
+            omitted.append(path)
+            continue
+        if used + len(chunk) <= max_chars:
+            keep.add(i)
+            used += len(chunk)
+        elif used == 0:
+            nl = chunk[:max_chars].rfind("\n")
+            chunks[i] = (path, chunk[:nl + 1] if nl > 0 else chunk[:max_chars])
+            keep.add(i)
+            used = max_chars
+            omitted.append(f"{path} (tail cut)")
+        else:
+            omitted.append(path)
+    text = "".join(chunks[i][1] for i in sorted(keep))
+    return text, [c[0] for c in chunks], omitted
+
+
 def already_reviewed(repo, number, token, head_sha):
     reviews = _github_json(
         f"/repos/{repo}/pulls/{number}/reviews?per_page=100", token)
@@ -140,24 +210,31 @@ def gemini_review_text(api_key, prompt, model=MODEL):
     payload = {
         "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1500},
+        "generationConfig": {
+            "temperature": 0.2,
+            "maxOutputTokens": MAX_OUTPUT_TOKENS,
+            "thinkingConfig": {"thinkingBudget": THINKING_BUDGET},
+        },
     }
     raw = _http(url, method="POST", payload=payload,
                 accept="application/json",
                 extra_headers={"x-goog-api-key": api_key})
     try:
         data = json.loads(raw.decode("utf-8"))
-        parts = data["candidates"][0]["content"]["parts"]
+        cand = data["candidates"][0]
+        parts = cand["content"]["parts"]
         text = "".join(p.get("text", "") for p in parts).strip()
     except (json.JSONDecodeError, KeyError, IndexError) as exc:
         raise Note(f"unexpected Gemini response shape: {exc}") from exc
     if not text:
         raise Note("Gemini returned an empty review")
+    if cand.get("finishReason") == "MAX_TOKENS":
+        text += "\n\n_Review output hit the token limit and may be cut off._"
     return text
 
 
 def format_body(review_text, head_sha, truncated, model=MODEL,
-                max_chars=MAX_DIFF_CHARS):
+                max_chars=MAX_DIFF_CHARS, omitted=()):
     parts = [
         f"Gemini review (Action): {model} on head {head_sha[:8]}",
         "",
@@ -169,6 +246,10 @@ def format_body(review_text, head_sha, truncated, model=MODEL,
             f"_Diff capped at {max_chars} characters; "
             "this review covers the first part only._",
         ]
+    if omitted:
+        parts += ["", "_Not reviewed: " + ", ".join(omitted[:20])
+                  + (f" and {len(omitted) - 20} more" if len(omitted) > 20
+                     else "") + "._"]
     parts += [
         "",
         "---",
@@ -195,13 +276,24 @@ def run(repo, number, head_sha, token, api_key):
     base_sha = (pr.get("base") or {}).get("sha")
     if not base_sha:
         raise Note("PR base SHA unavailable; skipping")
-    diff, truncated = fetch_diff_capped(repo, base_sha, head_sha, token)
-    if not diff.strip():
+    raw_diff, _ = fetch_diff_capped(repo, base_sha, head_sha, token,
+                                    max_chars=10 ** 9)
+    if not raw_diff.strip():
         note("empty diff; skipping")
         return 0
+    diff, files, omitted = select_files(raw_diff, MAX_DIFF_CHARS)
+    if not diff.strip():
+        note("only generated or lock files changed; skipping")
+        return 0
+    truncated = bool(omitted)
+    body_txt = (pr.get("body") or "").strip()[:4000] or "(none)"
+    omit_txt = ("Files omitted from the diff below (cap or generated): "
+                + ", ".join(omitted) + "\n\n") if omitted else ""
     prompt = USER_PROMPT.format(
-        repo=repo, number=number, title=title,
-        truncated=", capped" if truncated else "", diff=diff)
+        repo=repo, number=number, title=title, body=body_txt,
+        nfiles=len(files), files="\n".join(f"- {f}" for f in files[:200]),
+        omitted=omit_txt,
+        truncated=", partial" if truncated else "", diff=diff)
     text = gemini_review_text(api_key, prompt)
     # Head-binding re-check: the event SHA this review names must still be
     # the PR's head before posting. The caller's concurrency group cancels
@@ -213,7 +305,7 @@ def run(repo, number, head_sha, token, api_key):
         note(f"head moved to {short} while reviewing; "
              f"not posting for {head_sha[:8]}")
         return 0
-    body = format_body(text, head_sha, truncated)
+    body = format_body(text, head_sha, False, omitted=omitted)
     post_comment_review(repo, number, token, body)
     note(f"posted COMMENT review on PR #{number} at head {head_sha[:8]}")
     return 0

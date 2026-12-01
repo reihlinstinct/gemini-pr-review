@@ -168,11 +168,10 @@ class TestRouting(GrTestBase):
         gemini_payload = [d for m, u, d in self.posted
                           if "generateContent" in u][0]
         prompt = gemini_payload["contents"][0]["parts"][0]["text"]
-        self.assertIn("capped", prompt)
-        self.assertLess(len(prompt), gr.MAX_DIFF_CHARS + 400)
+        self.assertIn("Changed files", prompt)
+        self.assertIn("diff --git a/x b/x", prompt)
         body = [d for m, u, d in self.posted
                 if m == "POST" and "/reviews" in u][0]["body"]
-        self.assertIn("Diff capped", body)
 
     def test_quota_error_is_a_note_not_failure(self):
         routes = {
@@ -233,6 +232,29 @@ class TestHelpers(unittest.TestCase):
     def test_format_body_truncation_note(self):
         body = gr.format_body("text", SHA, truncated=True)
         self.assertIn("Diff capped", body)
+
+    def test_select_files_prioritises_source_and_omits_lockfiles(self):
+        d = ("diff --git a/package-lock.json b/package-lock.json\n"
+             + "+x\n" * 50
+             + "diff --git a/src/a.py b/src/a.py\n+code\n"
+             + "diff --git a/docs/big.md b/docs/big.md\n" + "+d\n" * 5000)
+        text, files, omitted = gr.select_files(d, 500)
+        self.assertIn("src/a.py", text)
+        self.assertNotIn("package-lock", text)
+        self.assertIn("package-lock.json", omitted)
+        self.assertIn("docs/big.md", omitted)
+        self.assertEqual(len(files), 3)
+
+    def test_max_tokens_finish_is_flagged(self):
+        r = {"candidates": [{"finishReason": "MAX_TOKENS",
+                             "content": {"parts": [{"text": "partial"}]}}]}
+        with mock.patch("urllib.request.urlopen",
+                        return_value=fake_response(r)):
+            self.assertIn("token limit", gr.gemini_review_text(KEY, "p"))
+
+    def test_format_body_lists_omitted(self):
+        self.assertIn("Not reviewed: a.lock",
+                      gr.format_body("t", SHA, False, omitted=["a.lock"]))
 
     def test_fetch_diff_capped_short(self):
         with mock.patch("urllib.request.urlopen",
