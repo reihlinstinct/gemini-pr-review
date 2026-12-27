@@ -16,8 +16,11 @@ On every `opened` / `synchronize` / `ready_for_review` of a same-repo PR:
 
 1. Normally skips when a `github-actions[bot]` review carrying the event
    head SHA marker is among the first 100 reviews returned by the API.
-2. Fetches the PR diff, capped at 12,000 characters.
-3. Sends it to the Gemini API (free tier, `gemini-2.5-flash`).
+2. Fetches the PR diff, capped at 150,000 characters by default in the current
+   review script. Callers pinned to older revisions may use a different cap.
+3. Sends the capped diff, PR title, up to 4,000 characters of the PR body, and
+   up to 200 changed-file names to the Gemini API (free tier,
+   `gemini-2.5-flash`). Do not put private content in public PRs.
 4. Posts one **COMMENT** review:
    opens with `Gemini review (Action): <model> on head <sha>` and closes
    with the tag `Gemini`, plus a hidden
@@ -64,12 +67,12 @@ jobs:
    to `contents: read` + `pull-requests: write`. No PAT, no merge rights,
    and no `contents: write`. The script submits COMMENT events only; whether
    the token could submit APPROVE events also depends on repository settings.
-5. **Free tier only** - no billing account, light Flash model, capped diff.
+5. **Free tier only** - no billing account, light Flash model, bounded PR context.
    On quota exhaustion the run skips with a note instead of failing.
 6. **COMMENT-only, marked reviews** - header `Gemini review (Action):`,
    closing tag `Gemini`, hidden per-head-SHA marker for idempotency.
    These reviews are advisory only and never count toward the merge gate.
-   The capped diff, lack of tests or a gate verdict, and model output that a
+   The truncated review input, lack of tests or a gate verdict, and model output that a
    candidate diff can steer make this a first-pass hint, not an independent
    review. The assigned reviewer reads the full diff themselves. API author,
    markers and marker SHA record the head a post claims to cover; they do not
