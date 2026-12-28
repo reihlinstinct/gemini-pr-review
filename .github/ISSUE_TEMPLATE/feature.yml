@@ -1,0 +1,42 @@
+name: Feature or change
+description: Propose scoped work with acceptance criteria
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What should change for the person using the action, and why.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: In scope and out of scope
+      description: Be explicit about what this does not cover.
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: Each line a checkable statement, so the pull request can show proof for each one.
+      placeholder: |
+        - [ ] ...
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: Tests
+      description: Which regression test proves this, and what would fail without the change.
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: Risks and open decisions
+      description: Permission, data exposure, cost or compatibility effects, and anything still undecided.
+    validations:
+      required: false
