@@ -1,0 +1,47 @@
+name: Bug report
+description: Report a reproducible defect in the review action
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What the action did, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The workflow snippet, inputs and event type. Redact repository names, pull request content and any token.
+      placeholder: |
+        on: pull_request
+        with:
+          ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: Paste only the lines that matter, with tokens, API keys and private diff content removed. Do not paste a whole run log.
+      render: shell
+    validations:
+      required: false
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The action version or commit you pinned, Python version, and the runner image.
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety check
+      options:
+        - label: This report contains no credentials, tokens, private pull request content or personal data.
+          required: true
+        - label: This is not a security vulnerability; those go through the private advisory form in SECURITY.md.
+          required: true
